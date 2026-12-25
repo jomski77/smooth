@@ -180,6 +180,7 @@ pub struct App {
     pub game: bool,
     visible: bool,
     listening: bool,
+    listening_device: String,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -278,6 +279,7 @@ impl App {
             game: false,
             visible: true,
             listening: false,
+            listening_device: String::new(),
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -480,15 +482,23 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
-        if dance != self.listening {
+        let visualizer = self.panel() == Some(&What::Visualizer);
+        let bar_visualizer = self.st.cfg.bar.order.contains(&Island::Visualizer);
+        let dance = self.visible && !self.game && (playing || visualizer || bar_visualizer) && !self.motion.reduced && (bar_visualizer || self.screens.iter().any(|s| s.has_wave()));
+        let device_changed = dance && self.listening_device != self.st.sound.device;
+        if dance != self.listening || device_changed {
+            if self.listening {
+                audio::stop_listening();
+            }
             self.listening = dance;
             if dance {
-                audio::listen(self.link.post(Msg::Levels));
+                audio::listen(self.st.sound.device.clone(), self.link.post(Msg::Levels));
+                self.listening_device.clone_from(&self.st.sound.device);
             } else {
-                audio::stop_listening();
+                self.listening_device.clear();
+                let colors = std::array::from_fn(|_| self.st.cfg.visualizer.color(0.0));
                 for s in &self.screens {
-                    s.levels(&[0.0; 5], Duration::from_millis(250));
+                    s.levels(&[0.0; audio::BANDS], &colors, self.st.cfg.visualizer.gain(), Duration::from_millis(250));
                 }
             }
         }
@@ -835,8 +845,10 @@ impl App {
             }
             Msg::Levels(v) => {
                 st.levels = v;
+                self.dirty |= topic::SOUND;
+                let colors = std::array::from_fn(|i| st.cfg.visualizer.color(v[i] * st.cfg.visualizer.gain()));
                 for s in self.screens.iter().filter(|s| s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60));
+                    s.levels(&v, &colors, st.cfg.visualizer.gain(), Duration::from_millis(60));
                 }
             }
             Msg::Sound(s) => {
@@ -1437,6 +1449,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
+            What::Visualizer => Island::Visualizer,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -1827,7 +1840,12 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size
+            || was.bar.edge != now.bar.edge
+            || was.bar.all_screens != now.bar.all_screens
+            || was.bar.top_padding != now.bar.top_padding
+            || was.bar.bottom_padding != now.bar.bottom_padding
+        {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -1837,7 +1855,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide, c.bar.top_padding, c.bar.bottom_padding)
         };
         if g(&was) != g(&now) {
             self.take_over();

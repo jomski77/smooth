@@ -129,6 +129,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Visualizer => Some((tr("Sound visualisation").into(), Act::Toggle(What::Visualizer))),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -283,6 +284,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
             f.gap(6.0);
+            return;
+        }
+        Island::Visualizer => {
+            f.gap(7.0);
+            f.add(64.0, |ui, r| {
+                let levels = st.levels;
+                let step = r.w / levels.len() as f32;
+                for (n, level) in levels.iter().enumerate() {
+                    let value = (level * st.cfg.visualizer.gain()).clamp(0.0, 1.0);
+                    let height = 4.0 + value * 25.0;
+                    let bar = rect(r.x + n as f32 * step + 1.0, r.cy() - height / 2.0, step - 2.0, height);
+                    ui.p.fill(bar, (step - 2.0) / 2.0, st.cfg.visualizer.color(value));
+                }
+            });
+            f.gap(14.0);
             return;
         }
         _ => {}
@@ -569,8 +585,14 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            if st.cfg.visualizer.show_in_pill {
+                f.gap(14.0);
+                let wave_x = f.x;
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                if let Some(ui) = &mut f.ui {
+                    ui.spot(rect(wave_x, 0.0, 26.0, f.h), tr("Sound visualisation"), 12.0, Act::Toggle(What::Visualizer));
+                }
+            }
             f.gap(16.0);
         }
         Pill::Timer => {

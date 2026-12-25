@@ -49,6 +49,7 @@ pub fn grows_from(w: &What) -> Option<Island> {
     match w {
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
+        What::Visualizer => Some(Island::Visualizer),
         _ => None,
     }
 }
@@ -227,6 +228,9 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
+        if !st.cfg.look.drop_shadow {
+            return 0.0;
+        }
         if st.pal.dark {
             1.0
         } else {
@@ -267,12 +271,13 @@ impl Overlay {
             self.strip = None;
             return;
         }
-        let height = (layout::STRIP * self.scale).round() as i32;
+        let height = (layout::strip(st) * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, st.cfg.bar.edge == Edge::Top, height);
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((layout::STRIP + 4.0 - layout::MARGIN) * self.scale).round() as i32);
+        let padding = if st.cfg.bar.edge == Edge::Top { st.cfg.bar.top_padding } else { st.cfg.bar.bottom_padding };
+        let (m, h) = (&self.m, ((crate::views::bar::PILL_H + padding) * self.scale).round() as i32);
         match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
@@ -612,9 +617,9 @@ impl Overlay {
         let _ = self.lens.follow((x - left) * self.scale);
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], colors: &[smooth_core::color::Color; smooth_platform::audio::BANDS], gain: f32, time: Duration) {
         for (_, s) in &self.bar {
-            s.page.levels(v, time);
+            s.page.levels(v, colors, gain, time);
         }
     }
     pub fn has_wave(&self) -> bool {

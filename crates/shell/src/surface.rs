@@ -370,7 +370,7 @@ impl Page {
                     Some((at, col, w)) if *at == r => {
                         if *col != c {
                             *col = c;
-                            w.color(cx.gfx, c)?;
+                            w.color(c)?;
                         }
                     }
                     _ => {
@@ -591,9 +591,10 @@ impl Page {
         Ok(())
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], colors: &[Color; smooth_platform::audio::BANDS], gain: f32, time: Duration) {
         if let Some(w) = &self.wave {
-            let _ = w.2.set(v, time);
+            let levels = v.map(|level| (level * gain).clamp(0.0, 1.0));
+            let _ = w.2.set(&levels, colors, time);
         }
     }
     pub fn has_wave(&self) -> bool {

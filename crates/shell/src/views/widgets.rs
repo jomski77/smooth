@@ -8,6 +8,7 @@ use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::wins::Win;
+use std::rc::Rc;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
@@ -18,6 +19,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
+        What::Visualizer => (440.0, 360.0),
         What::Windows(id) => {
             let n = windows(st, id).len().max(1);
             let cols = n.min(4) as f32;
@@ -57,6 +59,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Visualizer => return visualizer(ui),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
@@ -157,6 +160,32 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+fn visualizer(ui: &mut Ui) {
+    use smooth_core::config::{VisualizerPalette as Palette, VisualizerSensitivity as Sensitivity};
+    let c = ui.c;
+    let st = ui.st;
+    let mut a = ui.p.area().inset(PAD + 4.0, PAD + 2.0);
+    ui.text(tr("Live output"), a.cut_top(24.0), 15.0, 600, c.text);
+    ui.text(tr("Ten frequency bands, coloured by intensity"), a.cut_top(22.0), 12.0, 400, c.dim);
+    let visual = a.cut_top(112.0).inset(10.0, 10.0);
+    ui.p.fill(visual, 12.0, c.card);
+    ui.out.wave = Some((visual.inset(12.0, 10.0), c.accent));
+    a.cut_top(8.0);
+    ui.text(tr("Colour palette"), a.cut_top(20.0), 12.0, 600, c.dim);
+    let palettes = [(Palette::Neon, tr("Neon")), (Palette::Ocean, tr("Ocean")), (Palette::Ember, tr("Ember"))];
+    for (r, (palette, label)) in a.cut_top(36.0).columns(3, 8.0).into_iter().zip(palettes) {
+        let chosen = st.cfg.visualizer.palette == palette;
+        ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.palette = palette)));
+    }
+    a.cut_top(8.0);
+    ui.text(tr("Sensitivity"), a.cut_top(20.0), 12.0, 600, c.dim);
+    let sensitivities = [(Sensitivity::Low, tr("Low")), (Sensitivity::Normal, tr("Normal")), (Sensitivity::High, tr("High"))];
+    for (r, (sensitivity, label)) in a.cut_top(36.0).columns(3, 8.0).into_iter().zip(sensitivities) {
+        let chosen = st.cfg.visualizer.sensitivity == sensitivity;
+        ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.sensitivity = sensitivity)));
     }
 }
 

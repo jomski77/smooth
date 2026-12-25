@@ -170,6 +170,7 @@ macro_rules! picks {
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
+        Island::Visualizer => tr("Sound visualisation"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
@@ -202,6 +203,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Look => {
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            l.toggle(tr("Drop shadow"), tr("Show a soft shadow around the taskbar panels"), cfg.look.drop_shadow, |c| c.look.drop_shadow ^= true);
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
@@ -225,6 +227,16 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.pick(
+                tr("Top edge padding"),
+                tr("Space between the screen edge and the taskbar when it is at the top"),
+                picks!(cfg.bar.top_padding, bar.top_padding; "0" => 0.0, "4" => 4.0, "8" => 8.0, "12" => 12.0, "16" => 16.0, "24" => 24.0),
+            );
+            l.pick(
+                tr("Bottom edge padding"),
+                tr("Space between the screen edge and the taskbar when it is at the bottom"),
+                picks!(cfg.bar.bottom_padding, bar.bottom_padding; "0" => 0.0, "4" => 4.0, "8" => 8.0, "12" => 12.0, "16" => 16.0, "24" => 24.0),
+            );
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             l.pick(
                 tr("Hide by itself"),
@@ -238,6 +250,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
+            l.toggle(tr("Music visualisation in the pill"), tr("Show or hide the animated bars beside the song"), cfg.visualizer.show_in_pill, |c| c.visualizer.show_in_pill ^= true);
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));

@@ -1,5 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
-use crate::color::Color;
+use crate::color::{rgb, Color};
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,6 +49,8 @@ choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(VisualizerPalette { Neon, Ocean, Ember });
+choice!(VisualizerSensitivity { Low, Normal, High });
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -91,6 +93,7 @@ pub enum Island {
     Cpu,
     Disk,
     Network,
+    Visualizer,
     Ai,
     Github,
     ScreenTime,
@@ -98,8 +101,20 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Visualizer,
+        Island::Pill,
+        Island::Apps,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -119,6 +134,33 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub visualizer: Visualizer,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visualizer {
+    pub palette: VisualizerPalette,
+    pub sensitivity: VisualizerSensitivity,
+    pub show_in_pill: bool,
+}
+
+impl Visualizer {
+    pub fn gain(&self) -> f32 {
+        match self.sensitivity {
+            VisualizerSensitivity::Low => 0.75,
+            VisualizerSensitivity::Normal => 1.0,
+            VisualizerSensitivity::High => 1.35,
+        }
+    }
+    pub fn color(&self, level: f32) -> Color {
+        let (low, high) = match self.palette {
+            VisualizerPalette::Neon => (0x38bdf8, 0xf472b6),
+            VisualizerPalette::Ocean => (0x2dd4bf, 0x3b82f6),
+            VisualizerPalette::Ember => (0xfacc15, 0xef4444),
+        };
+        rgb(low).mix(rgb(high), level.clamp(0.0, 1.0))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,12 +196,15 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    pub drop_shadow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    pub top_padding: f32,
+    pub bottom_padding: f32,
     pub order: Vec<Island>,
     pub all_screens: bool,
     pub hide: Hide,
@@ -277,6 +322,7 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            drop_shadow: true,
         }
     }
 }
@@ -285,7 +331,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            top_padding: 8.0,
+            bottom_padding: 8.0,
+            order: vec![Disk, Memory, Cpu, Status, Visualizer, Pill, Apps, Ai],
             all_screens: true,
             hide: Hide::Never,
             reserve_space: true,
@@ -334,6 +382,11 @@ impl Default for Ai {
         Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
+impl Default for Visualizer {
+    fn default() -> Self {
+        Self { palette: VisualizerPalette::Neon, sensitivity: VisualizerSensitivity::Normal, show_in_pill: true }
+    }
+}
 impl Ai {
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
@@ -374,6 +427,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            visualizer: section(&t, "visualizer"),
         };
         c.repair();
         c
@@ -381,12 +435,14 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Visualizer, 1), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.top_padding = if self.bar.top_padding.is_finite() { self.bar.top_padding.clamp(0.0, 48.0) } else { 8.0 };
+        self.bar.bottom_padding = if self.bar.bottom_padding.is_finite() { self.bar.bottom_padding.clamp(0.0, 48.0) } else { 8.0 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
