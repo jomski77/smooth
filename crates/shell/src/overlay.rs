@@ -6,7 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::glass::{span, ui_color};
+use smooth_compose::glass::ui_color;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
@@ -17,6 +17,7 @@ use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -28,8 +29,13 @@ use windows_numerics::{Vector2, Vector3};
 /// A mirrored set of bars with no background brush.
 struct Spectrum {
     visual: ShapeVisual,
-    values: CompositionPropertySet,
+    geometries: Vec<CompositionRoundedRectangleGeometry>,
     brushes: Vec<CompositionColorBrush>,
+    x: Vec<f32>,
+    height: f32,
+    bar_width: f32,
+    last_height: RefCell<Vec<f32>>,
+    last_color: RefCell<Vec<Color>>,
     count: usize,
 }
 
@@ -39,7 +45,6 @@ impl Spectrum {
         let visual = c.CreateShapeVisual()?;
         visual.SetSize(Vector2 { X: width, Y: height })?;
         visual.SetOpacity(0.0)?;
-        let values = c.CreatePropertySet()?;
         let baseline = c.CreateRoundedRectangleGeometry()?;
         baseline.SetSize(Vector2 { X: width, Y: (height / 148.0).max(1.0) })?;
         baseline.SetOffset(Vector2 { X: 0.0, Y: (height - height / 148.0) / 2.0 })?;
@@ -50,26 +55,26 @@ impl Spectrum {
         let step = width / count as f32;
         let bar_w = (step * if count == 10 { 0.62 } else { 0.46 }).round().max(2.0);
         let mut brushes = Vec::with_capacity(count);
+        let mut geometries = Vec::with_capacity(count);
+        let mut xs = Vec::with_capacity(count);
+        let mut last_colors = Vec::with_capacity(count);
         for i in 0..count {
-            let name = HSTRING::from(format!("level{i}"));
-            values.InsertScalar(&name, 0.0)?;
             let geometry = c.CreateRoundedRectangleGeometry()?;
             geometry.SetCornerRadius(Vector2 { X: bar_w / 2.0, Y: bar_w / 2.0 })?;
             let x = (i as f32 * step + (step - bar_w) / 2.0).round();
-            let bar_height = format!("(2 + ({} - 2) * p.level{i})", height);
-            for (property, expression) in [(h!("Size"), format!("Vector2({bar_w}, {bar_height})")), (h!("Offset"), format!("Vector2({x}, ({} - {bar_height}) / 2)", height))] {
-                let animation = c.CreateExpressionAnimationWithExpression(&HSTRING::from(expression))?;
-                animation.SetReferenceParameter(h!("p"), &values)?;
-                geometry.StartAnimation(property, &animation)?;
-            }
+            geometry.SetSize(Vector2 { X: bar_w, Y: 2.0 })?;
+            geometry.SetOffset(Vector2 { X: x, Y: (height - 2.0) / 2.0 })?;
             let shape = c.CreateSpriteShapeWithGeometry(&geometry)?;
             let band = i * (colors.len() - 1) / (count - 1).max(1);
             let brush = c.CreateColorBrushWithColor(ui_color(colors[band]))?;
             shape.SetFillBrush(&brush)?;
             visual.Shapes()?.Append(&shape)?;
             brushes.push(brush);
+            geometries.push(geometry);
+            xs.push(x);
+            last_colors.push(colors[band]);
         }
-        Ok(Spectrum { visual, values, brushes, count })
+        Ok(Spectrum { visual, geometries, brushes, x: xs, height, bar_width: bar_w, last_height: RefCell::new(vec![2.0; count]), last_color: RefCell::new(last_colors), count })
     }
 
     fn set(
@@ -79,25 +84,37 @@ impl Spectrum {
         ten_colors: &[Color; smooth_platform::audio::BANDS],
         dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS],
         gain: f32,
-        time: Duration,
     ) -> Result<()> {
-        let c = self.values.Compositor()?;
-        let easing = c.CreateLinearEasingFunction()?;
+        let mut last_height = self.last_height.borrow_mut();
+        let mut last_color = self.last_color.borrow_mut();
         for (i, brush) in self.brushes.iter().enumerate() {
             let (level, color) = if self.count == smooth_platform::audio::BANDS { (ten[i], ten_colors[i]) } else { (dense[i], dense_colors[i]) };
-            brush.SetColor(ui_color(color))?;
-            let animation = c.CreateScalarKeyFrameAnimation()?;
-            animation.InsertKeyFrameWithEasingFunction(1.0, (level * gain).clamp(0.0, 1.0), &easing)?;
-            animation.SetDuration(span(time))?;
-            self.values.StartAnimation(&HSTRING::from(format!("level{i}")), &animation)?;
+            let bar_height = (2.0 + (self.height - 2.0) * (level * gain).clamp(0.0, 1.0)).round();
+            if (bar_height - last_height[i]).abs() >= 1.0 {
+                self.geometries[i].SetSize(Vector2 { X: self.bar_width, Y: bar_height })?;
+                self.geometries[i].SetOffset(Vector2 { X: self.x[i], Y: (self.height - bar_height) / 2.0 })?;
+                last_height[i] = bar_height;
+            }
+            if color_distance(last_color[i], color) > 0.035 {
+                brush.SetColor(ui_color(color))?;
+                last_color[i] = color;
+            }
         }
         Ok(())
     }
 }
 
-/// Two transparent spectrum styles, sharing one right-edge position and visibility setting.
+fn color_distance(a: Color, b: Color) -> f32 {
+    (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs()).max((a.a - b.a).abs())
+}
+
+/// Two spectrum styles and a transparent fade layer, sharing one right-edge position.
 struct EdgeWave {
     visual: ContainerVisual,
+    backdrop: ShapeVisual,
+    backdrop_shape: CompositionSpriteShape,
+    compositor: Compositor,
+    tint_state: Option<(bool, u32, u32)>,
     ten: Spectrum,
     dense: Spectrum,
     rect: Rect,
@@ -113,12 +130,45 @@ impl EdgeWave {
         visual.SetSize(Vector2 { X: width, Y: height })?;
         visual.SetOffset(Vector3 { X: 0.0, Y: 0.0, Z: 0.0 })?;
         visual.SetOpacity(0.0)?;
+        let backdrop = c.CreateShapeVisual()?;
+        backdrop.SetSize(Vector2 { X: width, Y: height })?;
+        backdrop.SetOpacity(0.0)?;
+        let geometry = c.CreateRoundedRectangleGeometry()?;
+        geometry.SetSize(Vector2 { X: width, Y: height })?;
+        geometry.SetCornerRadius(Vector2 { X: 16.0 * scale, Y: 16.0 * scale })?;
+        let backdrop_shape = c.CreateSpriteShapeWithGeometry(&geometry)?;
+        let empty = c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(0.0)))?;
+        backdrop_shape.SetFillBrush(&empty)?;
+        backdrop.Shapes()?.Append(&backdrop_shape)?;
+        visual.Children()?.InsertAtBottom(&backdrop)?;
         let ten = Spectrum::new(gfx, width, height, smooth_platform::audio::BANDS, ten_colors)?;
         let dense = Spectrum::new(gfx, width, height, smooth_platform::audio::SPECTRUM_BANDS, dense_colors)?;
         dense.visual.SetOpacity(1.0)?;
         visual.Children()?.InsertAtTop(&dense.visual)?;
         visual.Children()?.InsertAtTop(&ten.visual)?;
-        Ok(EdgeWave { visual, ten, dense, rect: rect(0.0, 0.0, 0.0, 0.0), visible: false, bands: ScreenVisualizerBands::FortyEight })
+        Ok(EdgeWave { visual, backdrop, backdrop_shape, compositor: c.clone(), tint_state: None, ten, dense, rect: rect(0.0, 0.0, 0.0, 0.0), visible: false, bands: ScreenVisualizerBands::FortyEight })
+    }
+
+    fn tint(&mut self, enabled: bool, tint: u32, base: u32) -> Result<()> {
+        let state = (enabled, tint, base);
+        if self.tint_state == Some(state) {
+            return Ok(());
+        }
+        // A radial gradient gives the tint soft falloff on all four sides, including both
+        // horizontal ends, without using a mask brush as the shape fill.
+        let gradient = self.compositor.CreateRadialGradientBrush()?;
+        gradient.SetMappingMode(CompositionMappingMode::Relative)?;
+        gradient.SetEllipseCenter(Vector2 { X: 0.5, Y: 0.5 })?;
+        gradient.SetEllipseRadius(Vector2 { X: 0.5, Y: 0.5 })?;
+        let tint = smooth_core::color::rgb(tint);
+        let base = smooth_core::color::rgb(base);
+        for (offset, color) in [(0.0, tint.alpha(0.52)), (0.5, base.alpha(0.24)), (0.82, base.alpha(0.12)), (1.0, base.alpha(0.0))] {
+            gradient.ColorStops()?.Append(&self.compositor.CreateColorGradientStopWithOffsetAndColor(offset, ui_color(color))?)?;
+        }
+        self.backdrop_shape.SetFillBrush(&gradient)?;
+        self.backdrop.SetOpacity(if enabled { 1.0 } else { 0.0 })?;
+        self.tint_state = Some(state);
+        Ok(())
     }
 
     fn place(&mut self, width: f32, height: f32, scale: f32, screen_width: f32, bar_line: f32) -> Result<()> {
@@ -153,14 +203,13 @@ impl EdgeWave {
         ten_colors: &[Color; smooth_platform::audio::BANDS],
         dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS],
         gain: f32,
-        time: Duration,
     ) -> Result<()> {
         if !self.visible {
             return Ok(());
         }
         match self.bands {
-            ScreenVisualizerBands::Ten => self.ten.set(ten, dense, ten_colors, dense_colors, gain, time),
-            ScreenVisualizerBands::FortyEight => self.dense.set(ten, dense, ten_colors, dense_colors, gain, time),
+            ScreenVisualizerBands::Ten => self.ten.set(ten, dense, ten_colors, dense_colors, gain),
+            ScreenVisualizerBands::FortyEight => self.dense.set(ten, dense, ten_colors, dense_colors, gain),
         }
     }
 }
@@ -343,6 +392,7 @@ impl Overlay {
         let mut edge_wave = EdgeWave::new(gfx, scale, &ten_colors, &dense_colors)?;
         let (edge_w, edge_h) = st.cfg.visualizer.edge_size.dimensions();
         edge_wave.place(edge_w, edge_h, scale, ctx.w, layout::bar_line(st, ctx))?;
+        edge_wave.tint(st.cfg.visualizer.edge_tint, st.cfg.visualizer.edge_tint_color, st.cfg.visualizer.edge_base_color)?;
         edge_wave.show(st.cfg.visualizer.show_at_edge, st.cfg.visualizer.edge_bands)?;
         panels.Children()?.InsertAtBottom(&edge_wave.visual)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
@@ -454,6 +504,7 @@ impl Overlay {
         let edge_on = st.cfg.visualizer.show_at_edge && !self.kept_off;
         let (edge_w, edge_h) = st.cfg.visualizer.edge_size.dimensions();
         self.edge_wave.place(edge_w, edge_h, self.scale, self.ctx.w, layout::bar_line(st, self.ctx))?;
+        self.edge_wave.tint(st.cfg.visualizer.edge_tint, st.cfg.visualizer.edge_tint_color, st.cfg.visualizer.edge_base_color)?;
         self.edge_wave.show(edge_on, st.cfg.visualizer.edge_bands)?;
         if self.side == Side::Gone {
             if edge_on {
@@ -815,7 +866,7 @@ impl Overlay {
         for (_, s) in &self.bar {
             s.page.levels(ten, ten_colors, gain, time);
         }
-        let _ = self.edge_wave.set(ten, dense, ten_colors, dense_colors, gain, time);
+        let _ = self.edge_wave.set(ten, dense, ten_colors, dense_colors, gain);
     }
     pub fn has_wave(&self) -> bool {
         self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())

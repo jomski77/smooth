@@ -121,8 +121,13 @@ impl Frame {
 /// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,
-    props: CompositionPropertySet,
+    geometries: Vec<CompositionRoundedRectangleGeometry>,
     brushes: Vec<CompositionColorBrush>,
+    x: [f32; 10],
+    height: f32,
+    width: f32,
+    last_height: Cell<[f32; 10]>,
+    last_color: Cell<[Color; 10]>,
 }
 const BAR: [&HSTRING; 10] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e"), h!("f"), h!("g"), h!("h"), h!("i"), h!("j")];
 
@@ -132,28 +137,26 @@ impl Wave {
         let visual = c.CreateShapeVisual()?;
         visual.SetSize(v2(r.w, r.h))?;
         visual.SetOffset(v3(r.x, r.y))?;
-        let props = c.CreatePropertySet()?;
         let step = r.w / BAR.len() as f32;
         let w = (step * 0.62).round().max(2.0);
-        let mut brushes = vec![];
-        for (i, n) in BAR.iter().enumerate() {
-            props.InsertScalar(n, 0.0)?;
+        let mut brushes = Vec::with_capacity(BAR.len());
+        let mut geometries = Vec::with_capacity(BAR.len());
+        let mut xs = [0.0; 10];
+        for i in 0..BAR.len() {
             let geo = c.CreateRoundedRectangleGeometry()?;
             geo.SetCornerRadius(v2(w / 2.0, w / 2.0))?;
             let x = (i as f32 * step + (step - w) / 2.0).round();
-            let tall = format!("({w} + ({} - {w}) * p.{n})", r.h);
-            for (name, e) in [(h!("Size"), format!("Vector2({w}, {tall})")), (h!("Offset"), format!("Vector2({x}, ({} - {tall}) / 2)", r.h))] {
-                let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
-                e.SetReferenceParameter(h!("p"), &props)?;
-                geo.StartAnimation(name, &e)?;
-            }
+            geo.SetSize(v2(w, w))?;
+            geo.SetOffset(v2(x, (r.h - w) / 2.0))?;
             let s = c.CreateSpriteShapeWithGeometry(&geo)?;
             let brush = c.CreateColorBrushWithColor(ui_color(col))?;
             s.SetFillBrush(&brush)?;
             visual.Shapes()?.Append(&s)?;
             brushes.push(brush);
+            geometries.push(geo);
+            xs[i] = x;
         }
-        Ok(Wave { visual, props, brushes })
+        Ok(Wave { visual, geometries, brushes, x: xs, height: r.h, width: w, last_height: Cell::new([w; 10]), last_color: Cell::new([col; 10]) })
     }
     pub fn color(&self, col: Color) -> Result<()> {
         for brush in &self.brushes {
@@ -161,18 +164,31 @@ impl Wave {
         }
         Ok(())
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
-    pub fn set(&self, levels: &[f32; 10], colors: &[Color; 10], time: Duration) -> Result<()> {
-        let c = self.props.Compositor()?;
-        for (((n, v), brush), color) in BAR.iter().zip(levels).zip(&self.brushes).zip(colors) {
-            brush.SetColor(ui_color(*color))?;
-            let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
-            a.SetDuration(span(time))?;
-            self.props.StartAnimation(n, &a)?;
+    /// Direct geometry updates at the audio stream's frame rate.
+    pub fn set(&self, levels: &[f32; 10], colors: &[Color; 10], _time: Duration) -> Result<()> {
+        let mut last_height = self.last_height.get();
+        let mut last_color = self.last_color.get();
+        for i in 0..BAR.len() {
+            let level = levels[i].clamp(0.0, 1.0);
+            let height = (self.width + (self.height - self.width) * level).round();
+            if (height - last_height[i]).abs() >= 1.0 {
+                self.geometries[i].SetSize(v2(self.width, height))?;
+                self.geometries[i].SetOffset(v2(self.x[i], (self.height - height) / 2.0))?;
+                last_height[i] = height;
+            }
+            if color_distance(last_color[i], colors[i]) > 0.035 {
+                self.brushes[i].SetColor(ui_color(colors[i]))?;
+                last_color[i] = colors[i];
+            }
         }
+        self.last_height.set(last_height);
+        self.last_color.set(last_color);
         Ok(())
     }
+}
+
+fn color_distance(a: Color, b: Color) -> f32 {
+    (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs()).max((a.a - b.a).abs())
 }
 
 /// A line of text too long for its place, passing by with soft edges.

@@ -269,12 +269,12 @@ static LISTENING: AtomicU32 = AtomicU32::new(0);
 
 /// Listen to what is being played and report how loud each band is, about 30 times a second.
 /// Only the loudness leaves this function; the sound itself is thrown away.
-pub fn listen(device: String, decay_ms: u16, post: Post<Levels>) {
+pub fn listen(device: String, decay_ms: u16, attack_ms: u16, post: Post<Levels>) {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &device, decay_ms, &post);
+            let _ = capture(me, &device, decay_ms, attack_ms, &post);
             std::thread::sleep(Duration::from_millis(500));
         }
     });
@@ -284,7 +284,7 @@ pub fn stop_listening() {
 }
 
 const N: usize = 8192;
-fn capture(me: u32, device: &str, decay_ms: u16, post: &Post<Levels>) -> Result<()> {
+fn capture(me: u32, device: &str, decay_ms: u16, attack_ms: u16, post: &Post<Levels>) -> Result<()> {
     unsafe {
         let e = enumerator()?;
         let d = if device.is_empty() {
@@ -311,6 +311,8 @@ fn capture(me: u32, device: &str, decay_ms: u16, post: &Post<Levels>) -> Result<
         let mut spectrum_out = [0f32; SPECTRUM_BANDS];
         // Set the measured release time to reach roughly ten percent of its current height.
         let release = 0.1f32.powf(33.0 / decay_ms.max(33) as f32);
+        // The rise setting is the time to reach roughly ninety percent of a new level.
+        let attack = if attack_ms == 0 { 1.0 } else { 1.0 - 0.1f32.powf(33.0 / attack_ms as f32) };
         let mut quiet = 0;
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
@@ -337,10 +339,10 @@ fn capture(me: u32, device: &str, decay_ms: u16, post: &Post<Levels>) -> Result<
             };
             for (o, n) in bands_out.iter_mut().zip(now_bands) {
                 // Up at once, down gently.
-                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * release + n * (1.0 - release) };
+                *o = if n > *o { *o + (n - *o) * attack } else { *o * release + n * (1.0 - release) };
             }
             for (o, n) in spectrum_out.iter_mut().zip(now_spectrum) {
-                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * release + n * (1.0 - release) };
+                *o = if n > *o { *o + (n - *o) * attack } else { *o * release + n * (1.0 - release) };
             }
             quiet = if spectrum_out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
             if quiet < 4 {

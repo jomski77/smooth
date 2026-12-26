@@ -60,7 +60,8 @@ choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 choice!(VisualizerPalette { Neon, Ocean, Ember, Aurora, Sunset, Candy, Prism, Forest });
 choice!(VisualizerSensitivity { Low, Normal, High });
-choice!(VisualizerDecay { Quick, Balanced, Smooth, Lingering });
+choice!(VisualizerDecay { VeryQuick, Quick, Balanced, Smooth, Lingering });
+choice!(VisualizerAttack { Instant, Quick, Balanced, Smooth });
 choice!(ScreenVisualizerSize { Compact, Standard, Wide });
 choice!(ScreenVisualizerBands { Ten, FortyEight });
 
@@ -167,19 +168,32 @@ pub struct Visualizer {
     pub palette: VisualizerPalette,
     pub sensitivity: VisualizerSensitivity,
     pub decay: VisualizerDecay,
+    pub attack: VisualizerAttack,
     pub show_in_pill: bool,
     pub show_at_edge: bool,
     pub edge_size: ScreenVisualizerSize,
     pub edge_bands: ScreenVisualizerBands,
+    pub edge_tint: bool,
+    pub edge_tint_color: u32,
+    pub edge_base_color: u32,
 }
 
 impl Visualizer {
     pub fn decay_ms(&self) -> u16 {
         match self.decay {
+            VisualizerDecay::VeryQuick => 50,
             VisualizerDecay::Quick => 100,
             VisualizerDecay::Balanced => 250,
             VisualizerDecay::Smooth => 500,
             VisualizerDecay::Lingering => 1000,
+        }
+    }
+    pub fn attack_ms(&self) -> u16 {
+        match self.attack {
+            VisualizerAttack::Instant => 0,
+            VisualizerAttack::Quick => 50,
+            VisualizerAttack::Balanced => 100,
+            VisualizerAttack::Smooth => 250,
         }
     }
     pub fn gain(&self) -> f32 {
@@ -483,10 +497,14 @@ impl Default for Visualizer {
             palette: VisualizerPalette::Neon,
             sensitivity: VisualizerSensitivity::Normal,
             decay: VisualizerDecay::Balanced,
+            attack: VisualizerAttack::Instant,
             show_in_pill: true,
             show_at_edge: false,
             edge_size: ScreenVisualizerSize::Standard,
             edge_bands: ScreenVisualizerBands::FortyEight,
+            edge_tint: true,
+            edge_tint_color: 0x38bdf8,
+            edge_base_color: 0x080b14,
         }
     }
 }

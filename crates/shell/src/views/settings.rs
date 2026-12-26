@@ -136,6 +136,19 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    fn swatches(&mut self, title: &str, sub: &str, current: u32, choices: &[(u32, &str)], apply: fn(&mut Config, u32)) {
+        let ctl = choices.len() as f32 * 28.0;
+        let Some(q) = self.row(title, sub, ctl) else { return };
+        for (i, (hex, label)) in choices.iter().copied().enumerate() {
+            let r = rect(q.right() - ctl + i as f32 * 28.0, q.cy() - 13.0, 24.0, 26.0);
+            let color = smooth_core::color::rgb(hex);
+            self.ui.p.circle(r.cx(), r.cy(), 8.8, color);
+            if current == hex {
+                self.ui.p.ring(r.cx(), r.cy(), 11.0, 1.6, 1.0, self.ui.c.text, self.ui.c.text);
+            }
+            self.ui.spot(r, label, 13.0, Act::Set(Rc::new(move |c| apply(c, hex)))).role = Role::Radio(current == hex);
+        }
+    }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
         if let Some(q) = self.row(title, sub, w) {
@@ -300,9 +313,43 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show on the right edge of the screen"), tr("Draws over the desktop with a transparent background"), cfg.visualizer.show_at_edge, |c| c.visualizer.show_at_edge ^= true);
             l.pick(tr("Size"), "", picks!(cfg.visualizer.edge_size, visualizer.edge_size; tr("Compact") => ScreenVisualizerSize::Compact, tr("Standard") => ScreenVisualizerSize::Standard, tr("Wide") => ScreenVisualizerSize::Wide));
             l.pick(tr("Frequency bands"), "", picks!(cfg.visualizer.edge_bands, visualizer.edge_bands; "10" => ScreenVisualizerBands::Ten, "48" => ScreenVisualizerBands::FortyEight));
+            l.toggle(tr("Fading tint"), tr("Adds a vertical colour fade behind the bars"), cfg.visualizer.edge_tint, |c| c.visualizer.edge_tint ^= true);
+            l.swatches(
+                tr("Centre tint colour"),
+                "",
+                cfg.visualizer.edge_tint_color,
+                &[
+                    (0x38bdf8, tr("Ice")),
+                    (0x2dd4bf, tr("Teal")),
+                    (0xa78bfa, tr("Violet")),
+                    (0xf472b6, tr("Pink")),
+                    (0xfb923c, tr("Orange")),
+                    (0xfacc15, tr("Gold")),
+                    (0x4ade80, tr("Green")),
+                    (0xf8fafc, tr("White")),
+                ],
+                set_edge_tint_color,
+            );
+            l.swatches(
+                tr("Fade base colour"),
+                "",
+                cfg.visualizer.edge_base_color,
+                &[
+                    (0x080b14, tr("Black")),
+                    (0x0b1020, tr("Midnight")),
+                    (0x10243a, tr("Navy")),
+                    (0x152b25, tr("Deep teal")),
+                    (0x261c32, tr("Plum")),
+                    (0x272a33, tr("Charcoal")),
+                    (0x33201b, tr("Brown")),
+                    (0x374151, tr("Slate")),
+                ],
+                set_edge_base_color,
+            );
             l.section(tr("Sound response"));
             l.pick(tr("Sensitivity"), "", picks!(cfg.visualizer.sensitivity, visualizer.sensitivity; tr("Low") => VisualizerSensitivity::Low, tr("Normal") => VisualizerSensitivity::Normal, tr("High") => VisualizerSensitivity::High));
-            l.pick(tr("Decay time"), tr("How long the bars take to fall after a sound"), picks!(cfg.visualizer.decay, visualizer.decay; "100 ms" => VisualizerDecay::Quick, "250 ms" => VisualizerDecay::Balanced, "500 ms" => VisualizerDecay::Smooth, "1 s" => VisualizerDecay::Lingering));
+            l.pick(tr("Rise time"), tr("How quickly the bars reach a new level"), picks!(cfg.visualizer.attack, visualizer.attack; tr("Instant") => VisualizerAttack::Instant, "50 ms" => VisualizerAttack::Quick, "100 ms" => VisualizerAttack::Balanced, "250 ms" => VisualizerAttack::Smooth));
+            l.pick(tr("Decay time"), tr("How long the bars take to fall after a sound"), picks!(cfg.visualizer.decay, visualizer.decay; "50 ms" => VisualizerDecay::VeryQuick, "100 ms" => VisualizerDecay::Quick, "250 ms" => VisualizerDecay::Balanced, "500 ms" => VisualizerDecay::Smooth, "1 s" => VisualizerDecay::Lingering));
             l.section(tr("Colour modes"));
             l.pick("", "", picks!(cfg.visualizer.palette, visualizer.palette; tr("Neon") => VisualizerPalette::Neon, tr("Ocean") => VisualizerPalette::Ocean, tr("Ember") => VisualizerPalette::Ember, tr("Aurora") => VisualizerPalette::Aurora));
             l.pick("", "", picks!(cfg.visualizer.palette, visualizer.palette; tr("Sunset") => VisualizerPalette::Sunset, tr("Candy") => VisualizerPalette::Candy, tr("Prism") => VisualizerPalette::Prism, tr("Forest") => VisualizerPalette::Forest));
@@ -498,6 +545,14 @@ fn rows(l: &mut List, p: Page) {
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }
+}
+
+fn set_edge_tint_color(c: &mut Config, color: u32) {
+    c.visualizer.edge_tint_color = color;
+}
+
+fn set_edge_base_color(c: &mut Config, color: u32) {
+    c.visualizer.edge_base_color = color;
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

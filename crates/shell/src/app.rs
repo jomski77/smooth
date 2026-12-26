@@ -195,6 +195,7 @@ pub struct App {
     listening: bool,
     listening_device: String,
     listening_decay: u16,
+    listening_attack: u16,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -297,6 +298,7 @@ impl App {
             listening: false,
             listening_device: String::new(),
             listening_decay: 0,
+            listening_attack: 0,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -508,19 +510,22 @@ impl App {
             && !self.motion.reduced
             && (bar_visualizer || edge_visualizer || self.screens.iter().any(|s| s.has_wave()));
         let decay_ms = self.st.cfg.visualizer.decay_ms();
-        let device_changed = dance && (self.listening_device != self.st.sound.device || self.listening_decay != decay_ms);
+        let attack_ms = self.st.cfg.visualizer.attack_ms();
+        let device_changed = dance && (self.listening_device != self.st.sound.device || self.listening_decay != decay_ms || self.listening_attack != attack_ms);
         if dance != self.listening || device_changed {
             if self.listening {
                 audio::stop_listening();
             }
             self.listening = dance;
             if dance {
-                audio::listen(self.st.sound.device.clone(), decay_ms, self.link.post(Msg::Levels));
+                audio::listen(self.st.sound.device.clone(), decay_ms, attack_ms, self.link.post(Msg::Levels));
                 self.listening_device.clone_from(&self.st.sound.device);
                 self.listening_decay = decay_ms;
+                self.listening_attack = attack_ms;
             } else {
                 self.listening_device.clear();
                 self.listening_decay = 0;
+                self.listening_attack = 0;
                 let colors = std::array::from_fn(|_| self.st.cfg.visualizer.color(0.0));
                 let spectrum_colors = std::array::from_fn(|i| self.st.cfg.visualizer.spectrum_color(0.0, i as f32 / (audio::SPECTRUM_BANDS - 1) as f32));
                 for s in &self.screens {
@@ -889,7 +894,7 @@ impl App {
                 let spectrum_colors = std::array::from_fn(|i| st.cfg.visualizer.spectrum_color(v.spectrum[i] * gain, i as f32 / (audio::SPECTRUM_BANDS - 1) as f32));
                 for s in &self.screens {
                     if s.has_wave() || st.cfg.visualizer.show_at_edge {
-                        s.levels(&v.bands, &v.spectrum, &colors, &spectrum_colors, gain, Duration::from_millis(60));
+                        s.levels(&v.bands, &v.spectrum, &colors, &spectrum_colors, gain, Duration::from_millis(20));
                     }
                 }
             }
