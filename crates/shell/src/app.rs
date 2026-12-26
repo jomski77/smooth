@@ -529,7 +529,16 @@ impl App {
                 let colors = std::array::from_fn(|_| self.st.cfg.visualizer.color(0.0));
                 let spectrum_colors = std::array::from_fn(|i| self.st.cfg.visualizer.spectrum_color(0.0, i as f32 / (audio::SPECTRUM_BANDS - 1) as f32));
                 for s in &self.screens {
-                    s.levels(&[0.0; audio::BANDS], &[0.0; audio::SPECTRUM_BANDS], &colors, &spectrum_colors, self.st.cfg.visualizer.gain(), Duration::from_millis(250));
+                    s.levels(
+                        &[0.0; audio::BANDS],
+                        &[0.0; audio::SPECTRUM_BANDS],
+                        &colors,
+                        &spectrum_colors,
+                        self.st.cfg.visualizer.gain(),
+                        Duration::from_millis(250),
+                        self.st.cfg.visualizer.update_fps,
+                        self.st.cfg.visualizer.height_threshold,
+                    );
                 }
             }
         }
@@ -894,7 +903,7 @@ impl App {
                 let spectrum_colors = std::array::from_fn(|i| st.cfg.visualizer.spectrum_color(v.spectrum[i] * gain, i as f32 / (audio::SPECTRUM_BANDS - 1) as f32));
                 for s in &self.screens {
                     if s.has_wave() || st.cfg.visualizer.show_at_edge {
-                        s.levels(&v.bands, &v.spectrum, &colors, &spectrum_colors, gain, Duration::from_millis(20));
+                        s.levels(&v.bands, &v.spectrum, &colors, &spectrum_colors, gain, Duration::from_millis(20), st.cfg.visualizer.update_fps, st.cfg.visualizer.height_threshold);
                     }
                 }
             }

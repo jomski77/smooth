@@ -350,6 +350,17 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Sensitivity"), "", picks!(cfg.visualizer.sensitivity, visualizer.sensitivity; tr("Low") => VisualizerSensitivity::Low, tr("Normal") => VisualizerSensitivity::Normal, tr("High") => VisualizerSensitivity::High));
             l.pick(tr("Rise time"), tr("How quickly the bars reach a new level"), picks!(cfg.visualizer.attack, visualizer.attack; tr("Instant") => VisualizerAttack::Instant, "50 ms" => VisualizerAttack::Quick, "100 ms" => VisualizerAttack::Balanced, "250 ms" => VisualizerAttack::Smooth));
             l.pick(tr("Decay time"), tr("How long the bars take to fall after a sound"), picks!(cfg.visualizer.decay, visualizer.decay; "50 ms" => VisualizerDecay::VeryQuick, "100 ms" => VisualizerDecay::Quick, "250 ms" => VisualizerDecay::Balanced, "500 ms" => VisualizerDecay::Smooth, "1 s" => VisualizerDecay::Lingering));
+            l.section(tr("Performance"));
+            l.pick(
+                tr("Visualiser update rate"),
+                tr("Maximum redraws per second for both visualisers"),
+                picks!(cfg.visualizer.update_fps, visualizer.update_fps; "10 fps" => 10u8, "15 fps" => 15u8, "20 fps" => 20u8, "24 fps" => 24u8, "30 fps" => 30u8),
+            );
+            l.pick(
+                tr("Pixel height threshold"),
+                tr("Wait for this many pixels of bar height change before redrawing"),
+                picks!(cfg.visualizer.height_threshold, visualizer.height_threshold; "1 px" => 1u8, "2 px" => 2u8, "3 px" => 3u8, "4 px" => 4u8, "6 px" => 6u8, "8 px" => 8u8),
+            );
             l.section(tr("Colour modes"));
             l.pick("", "", picks!(cfg.visualizer.palette, visualizer.palette; tr("Neon") => VisualizerPalette::Neon, tr("Ocean") => VisualizerPalette::Ocean, tr("Ember") => VisualizerPalette::Ember, tr("Aurora") => VisualizerPalette::Aurora));
             l.pick("", "", picks!(cfg.visualizer.palette, visualizer.palette; tr("Sunset") => VisualizerPalette::Sunset, tr("Candy") => VisualizerPalette::Candy, tr("Prism") => VisualizerPalette::Prism, tr("Forest") => VisualizerPalette::Forest));

@@ -17,7 +17,7 @@ use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -84,13 +84,14 @@ impl Spectrum {
         ten_colors: &[Color; smooth_platform::audio::BANDS],
         dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS],
         gain: f32,
+        height_threshold: u8,
     ) -> Result<()> {
         let mut last_height = self.last_height.borrow_mut();
         let mut last_color = self.last_color.borrow_mut();
         for (i, brush) in self.brushes.iter().enumerate() {
             let (level, color) = if self.count == smooth_platform::audio::BANDS { (ten[i], ten_colors[i]) } else { (dense[i], dense_colors[i]) };
             let bar_height = (2.0 + (self.height - 2.0) * (level * gain).clamp(0.0, 1.0)).round();
-            if (bar_height - last_height[i]).abs() >= 1.0 {
+            if (bar_height - last_height[i]).abs() >= height_threshold.max(1) as f32 {
                 self.geometries[i].SetSize(Vector2 { X: self.bar_width, Y: bar_height })?;
                 self.geometries[i].SetOffset(Vector2 { X: self.x[i], Y: (self.height - bar_height) / 2.0 })?;
                 last_height[i] = bar_height;
@@ -120,6 +121,7 @@ struct EdgeWave {
     rect: Rect,
     visible: bool,
     bands: ScreenVisualizerBands,
+    last_update: Cell<Option<Instant>>,
 }
 
 impl EdgeWave {
@@ -146,7 +148,19 @@ impl EdgeWave {
         dense.visual.SetOpacity(1.0)?;
         visual.Children()?.InsertAtTop(&dense.visual)?;
         visual.Children()?.InsertAtTop(&ten.visual)?;
-        Ok(EdgeWave { visual, backdrop, backdrop_shape, compositor: c.clone(), tint_state: None, ten, dense, rect: rect(0.0, 0.0, 0.0, 0.0), visible: false, bands: ScreenVisualizerBands::FortyEight })
+        Ok(EdgeWave {
+            visual,
+            backdrop,
+            backdrop_shape,
+            compositor: c.clone(),
+            tint_state: None,
+            ten,
+            dense,
+            rect: rect(0.0, 0.0, 0.0, 0.0),
+            visible: false,
+            bands: ScreenVisualizerBands::FortyEight,
+            last_update: Cell::new(None),
+        })
     }
 
     fn tint(&mut self, enabled: bool, tint: u32, base: u32) -> Result<()> {
@@ -203,13 +217,21 @@ impl EdgeWave {
         ten_colors: &[Color; smooth_platform::audio::BANDS],
         dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS],
         gain: f32,
+        fps: u8,
+        height_threshold: u8,
     ) -> Result<()> {
         if !self.visible {
             return Ok(());
         }
+        let frame_interval = Duration::from_secs_f32(1.0 / fps.max(1) as f32);
+        let now = Instant::now();
+        if self.last_update.get().is_some_and(|last| now.duration_since(last) < frame_interval) {
+            return Ok(());
+        }
+        self.last_update.set(Some(now));
         match self.bands {
-            ScreenVisualizerBands::Ten => self.ten.set(ten, dense, ten_colors, dense_colors, gain),
-            ScreenVisualizerBands::FortyEight => self.dense.set(ten, dense, ten_colors, dense_colors, gain),
+            ScreenVisualizerBands::Ten => self.ten.set(ten, dense, ten_colors, dense_colors, gain, height_threshold),
+            ScreenVisualizerBands::FortyEight => self.dense.set(ten, dense, ten_colors, dense_colors, gain, height_threshold),
         }
     }
 }
@@ -862,11 +884,13 @@ impl Overlay {
         dense_colors: &[smooth_core::color::Color; smooth_platform::audio::SPECTRUM_BANDS],
         gain: f32,
         time: Duration,
+        fps: u8,
+        height_threshold: u8,
     ) {
         for (_, s) in &self.bar {
-            s.page.levels(ten, ten_colors, gain, time);
+            s.page.levels(ten, ten_colors, gain, time, fps, height_threshold);
         }
-        let _ = self.edge_wave.set(ten, dense, ten_colors, dense_colors, gain);
+        let _ = self.edge_wave.set(ten, dense, ten_colors, dense_colors, gain, fps, height_threshold);
     }
     pub fn has_wave(&self) -> bool {
         self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())

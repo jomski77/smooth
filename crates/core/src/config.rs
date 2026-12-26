@@ -176,6 +176,8 @@ pub struct Visualizer {
     pub edge_tint: bool,
     pub edge_tint_color: u32,
     pub edge_base_color: u32,
+    pub update_fps: u8,
+    pub height_threshold: u8,
 }
 
 impl Visualizer {
@@ -505,6 +507,8 @@ impl Default for Visualizer {
             edge_tint: true,
             edge_tint_color: 0x38bdf8,
             edge_base_color: 0x080b14,
+            update_fps: 30,
+            height_threshold: 2,
         }
     }
 }
@@ -565,6 +569,8 @@ impl Config {
         self.bar.top_padding = if self.bar.top_padding.is_finite() { self.bar.top_padding.clamp(0.0, 48.0) } else { 8.0 };
         self.bar.bottom_padding = if self.bar.bottom_padding.is_finite() { self.bar.bottom_padding.clamp(0.0, 48.0) } else { 8.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.visualizer.update_fps = self.visualizer.update_fps.clamp(10, 30);
+        self.visualizer.height_threshold = self.visualizer.height_threshold.clamp(1, 12);
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }

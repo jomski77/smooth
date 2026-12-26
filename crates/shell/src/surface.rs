@@ -598,10 +598,10 @@ impl Page {
         Ok(())
     }
 
-    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], colors: &[Color; smooth_platform::audio::BANDS], gain: f32, time: Duration) {
+    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], colors: &[Color; smooth_platform::audio::BANDS], gain: f32, time: Duration, fps: u8, height_threshold: u8) {
         if let Some(w) = &self.wave {
             let levels = v.map(|level| (level * gain).clamp(0.0, 1.0));
-            let _ = w.2.set(&levels, colors, time);
+            let _ = w.2.set(&levels, colors, time, fps, height_threshold);
         }
     }
     pub fn has_wave(&self) -> bool {

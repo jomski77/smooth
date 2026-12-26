@@ -8,7 +8,7 @@ use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
@@ -128,6 +128,7 @@ pub struct Wave {
     width: f32,
     last_height: Cell<[f32; 10]>,
     last_color: Cell<[Color; 10]>,
+    last_update: Cell<Option<Instant>>,
 }
 const BAR: [&HSTRING; 10] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e"), h!("f"), h!("g"), h!("h"), h!("i"), h!("j")];
 
@@ -156,7 +157,7 @@ impl Wave {
             geometries.push(geo);
             xs[i] = x;
         }
-        Ok(Wave { visual, geometries, brushes, x: xs, height: r.h, width: w, last_height: Cell::new([w; 10]), last_color: Cell::new([col; 10]) })
+        Ok(Wave { visual, geometries, brushes, x: xs, height: r.h, width: w, last_height: Cell::new([w; 10]), last_color: Cell::new([col; 10]), last_update: Cell::new(None) })
     }
     pub fn color(&self, col: Color) -> Result<()> {
         for brush in &self.brushes {
@@ -164,14 +165,20 @@ impl Wave {
         }
         Ok(())
     }
-    /// Direct geometry updates at the audio stream's frame rate.
-    pub fn set(&self, levels: &[f32; 10], colors: &[Color; 10], _time: Duration) -> Result<()> {
+    /// Direct geometry updates at the selected visualizer frame rate.
+    pub fn set(&self, levels: &[f32; 10], colors: &[Color; 10], _time: Duration, fps: u8, height_threshold: u8) -> Result<()> {
+        let frame_interval = Duration::from_secs_f32(1.0 / fps.max(1) as f32);
+        let now = Instant::now();
+        if self.last_update.get().is_some_and(|last| now.duration_since(last) < frame_interval) {
+            return Ok(());
+        }
+        self.last_update.set(Some(now));
         let mut last_height = self.last_height.get();
         let mut last_color = self.last_color.get();
         for i in 0..BAR.len() {
             let level = levels[i].clamp(0.0, 1.0);
             let height = (self.width + (self.height - self.width) * level).round();
-            if (height - last_height[i]).abs() >= 1.0 {
+            if (height - last_height[i]).abs() >= height_threshold.max(1) as f32 {
                 self.geometries[i].SetSize(v2(self.width, height))?;
                 self.geometries[i].SetOffset(v2(self.x[i], (self.height - height) / 2.0))?;
                 last_height[i] = height;
