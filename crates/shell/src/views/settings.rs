@@ -313,6 +313,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show on the right edge of the screen"), tr("Draws over the desktop with a transparent background"), cfg.visualizer.show_at_edge, |c| c.visualizer.show_at_edge ^= true);
             l.pick(tr("Size"), "", picks!(cfg.visualizer.edge_size, visualizer.edge_size; tr("Compact") => ScreenVisualizerSize::Compact, tr("Standard") => ScreenVisualizerSize::Standard, tr("Wide") => ScreenVisualizerSize::Wide));
             l.pick(tr("Frequency bands"), "", picks!(cfg.visualizer.edge_bands, visualizer.edge_bands; "10" => ScreenVisualizerBands::Ten, "48" => ScreenVisualizerBands::FortyEight));
+            if let Some(q) = l.row(tr("Right side padding"), tr("Space between the visualiser and the screen edge"), 250.0) {
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                l.ui.slider(slider, cfg.visualizer.edge_right_padding / 300.0, None, tr("Right side padding"), Slide::EdgePadding);
+                l.ui.right(&format!("{} px", cfg.visualizer.edge_right_padding.round() as u16), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, l.ui.c.text);
+            }
             l.toggle(tr("Fading tint"), tr("Adds a vertical colour fade behind the bars"), cfg.visualizer.edge_tint, |c| c.visualizer.edge_tint ^= true);
             l.swatches(
                 tr("Centre tint colour"),

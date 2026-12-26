@@ -185,8 +185,8 @@ impl EdgeWave {
         Ok(())
     }
 
-    fn place(&mut self, width: f32, height: f32, scale: f32, screen_width: f32, bar_line: f32) -> Result<()> {
-        let next = rect((screen_width - width - 12.0).max(0.0), (bar_line - height / 2.0).max(0.0), width, height);
+    fn place(&mut self, width: f32, height: f32, right_padding: f32, scale: f32, screen_width: f32, bar_line: f32) -> Result<()> {
+        let next = rect((screen_width - width - right_padding).max(0.0), (bar_line - height / 2.0).max(0.0), width, height);
         if self.rect == next {
             return Ok(());
         }
@@ -413,7 +413,7 @@ impl Overlay {
         let dense_colors = std::array::from_fn(|i| st.cfg.visualizer.spectrum_color(0.0, i as f32 / (smooth_platform::audio::SPECTRUM_BANDS - 1) as f32));
         let mut edge_wave = EdgeWave::new(gfx, scale, &ten_colors, &dense_colors)?;
         let (edge_w, edge_h) = st.cfg.visualizer.edge_size.dimensions();
-        edge_wave.place(edge_w, edge_h, scale, ctx.w, layout::bar_line(st, ctx))?;
+        edge_wave.place(edge_w, edge_h, st.cfg.visualizer.edge_right_padding, scale, ctx.w, layout::bar_line(st, ctx))?;
         edge_wave.tint(st.cfg.visualizer.edge_tint, st.cfg.visualizer.edge_tint_color, st.cfg.visualizer.edge_base_color)?;
         edge_wave.show(st.cfg.visualizer.show_at_edge, st.cfg.visualizer.edge_bands)?;
         panels.Children()?.InsertAtBottom(&edge_wave.visual)?;
@@ -525,7 +525,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let edge_on = st.cfg.visualizer.show_at_edge && !self.kept_off;
         let (edge_w, edge_h) = st.cfg.visualizer.edge_size.dimensions();
-        self.edge_wave.place(edge_w, edge_h, self.scale, self.ctx.w, layout::bar_line(st, self.ctx))?;
+        self.edge_wave.place(edge_w, edge_h, st.cfg.visualizer.edge_right_padding, self.scale, self.ctx.w, layout::bar_line(st, self.ctx))?;
         self.edge_wave.tint(st.cfg.visualizer.edge_tint, st.cfg.visualizer.edge_tint_color, st.cfg.visualizer.edge_base_color)?;
         self.edge_wave.show(edge_on, st.cfg.visualizer.edge_bands)?;
         if self.side == Side::Gone {

@@ -178,6 +178,7 @@ pub struct Visualizer {
     pub edge_base_color: u32,
     pub update_fps: u8,
     pub height_threshold: u8,
+    pub edge_right_padding: f32,
 }
 
 impl Visualizer {
@@ -509,6 +510,7 @@ impl Default for Visualizer {
             edge_base_color: 0x080b14,
             update_fps: 30,
             height_threshold: 2,
+            edge_right_padding: 12.0,
         }
     }
 }
@@ -571,6 +573,7 @@ impl Config {
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         self.visualizer.update_fps = self.visualizer.update_fps.clamp(10, 30);
         self.visualizer.height_threshold = self.visualizer.height_threshold.clamp(1, 12);
+        self.visualizer.edge_right_padding = if self.visualizer.edge_right_padding.is_finite() { self.visualizer.edge_right_padding.clamp(0.0, 300.0) } else { 12.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
