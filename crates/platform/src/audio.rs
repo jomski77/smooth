@@ -257,16 +257,24 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     tx
 }
 pub const BANDS: usize = 10;
+pub const SPECTRUM_BANDS: usize = 48;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Levels {
+    pub bands: [f32; BANDS],
+    pub spectrum: [f32; SPECTRUM_BANDS],
+}
+
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
 /// Listen to what is being played and report how loud each band is, about 30 times a second.
 /// Only the loudness leaves this function; the sound itself is thrown away.
-pub fn listen(device: String, post: Post<[f32; BANDS]>) {
+pub fn listen(device: String, decay_ms: u16, post: Post<Levels>) {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &device, &post);
+            let _ = capture(me, &device, decay_ms, &post);
             std::thread::sleep(Duration::from_millis(500));
         }
     });
@@ -275,8 +283,8 @@ pub fn stop_listening() {
     LISTENING.fetch_add(1, Relaxed);
 }
 
-const N: usize = 1024;
-fn capture(me: u32, device: &str, post: &Post<[f32; BANDS]>) -> Result<()> {
+const N: usize = 8192;
+fn capture(me: u32, device: &str, decay_ms: u16, post: &Post<Levels>) -> Result<()> {
     unsafe {
         let e = enumerator()?;
         let d = if device.is_empty() {
@@ -299,7 +307,10 @@ fn capture(me: u32, device: &str, post: &Post<[f32; BANDS]>) -> Result<()> {
         c.Start()?;
         let mut ring = vec![0f32; N];
         let mut at = 0;
-        let mut out = [0f32; BANDS];
+        let mut bands_out = [0f32; BANDS];
+        let mut spectrum_out = [0f32; SPECTRUM_BANDS];
+        // Set the measured release time to reach roughly ten percent of its current height.
+        let release = 0.1f32.powf(33.0 / decay_ms.max(33) as f32);
         let mut quiet = 0;
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
@@ -316,34 +327,65 @@ fn capture(me: u32, device: &str, post: &Post<[f32; BANDS]>) -> Result<()> {
                 any |= n > 0 && !silent;
                 cap.ReleaseBuffer(n)?;
             }
-            let now = if any { bands(&ring, at, rate) } else { [0.0; BANDS] };
-            for (o, n) in out.iter_mut().zip(now) {
+            let (now_bands, now_spectrum) = if any {
+                let (re, im) = transform(&ring, at);
+                let ten: [f32; BANDS] = measure(&re, &im, rate, &TEN_EDGES, 0.45).try_into().unwrap();
+                let wide: [f32; SPECTRUM_BANDS] = measure(&re, &im, rate, &spectrum_edges(), 4.05).try_into().unwrap();
+                (ten, wide)
+            } else {
+                ([0.0; BANDS], [0.0; SPECTRUM_BANDS])
+            };
+            for (o, n) in bands_out.iter_mut().zip(now_bands) {
                 // Up at once, down gently.
-                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * 0.80 + n * 0.20 };
+                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * release + n * (1.0 - release) };
             }
-            quiet = if out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
+            for (o, n) in spectrum_out.iter_mut().zip(now_spectrum) {
+                *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * release + n * (1.0 - release) };
+            }
+            quiet = if spectrum_out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
             if quiet < 4 {
-                post(out);
+                post(Levels { bands: bands_out, spectrum: spectrum_out });
             }
         }
         c.Stop()
     }
 }
 
-/// Loudness of ten bands, 0–1, from the last `N` samples.
-fn bands(ring: &[f32], at: usize, rate: f32) -> [f32; BANDS] {
+const TEN_EDGES: [f32; BANDS + 1] = [40.0, 80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 10000.0, 16000.0, 20000.0];
+
+fn spectrum_edges() -> [f32; SPECTRUM_BANDS + 1] {
+    std::array::from_fn(|band| 40.0 * (20000.0f32 / 40.0).powf(band as f32 / SPECTRUM_BANDS as f32))
+}
+
+fn transform(ring: &[f32], at: usize) -> (Vec<f32>, Vec<f32>) {
     let mut re: Vec<f32> = (0..N).map(|i| ring[(at + i) % N] * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())).collect();
     let mut im = vec![0f32; N];
     fft(&mut re, &mut im);
-    const EDGES: [f32; BANDS + 1] = [40.0, 80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 10000.0, 16000.0, 20000.0];
-    std::array::from_fn(|b| {
-        let i = |hz: f32| ((hz * N as f32 / rate) as usize).clamp(1, N / 2 - 1);
-        let (lo, hi) = (i(EDGES[b]), i(EDGES[b + 1]).max(i(EDGES[b]) + 1));
-        let peak = (lo..hi).map(|k| re[k].hypot(im[k])).fold(0.0, f32::max) / (N as f32 / 4.0);
-        // Music gets quieter towards the treble; lift it so that all bars dance.
-        let db = 20.0 * (peak * (1.0 + b as f32 * 0.45)).max(1e-6).log10();
-        ((db + 52.0) / 46.0).clamp(0.0, 1.0)
-    })
+    (re, im)
+}
+
+/// Peak magnitude in each real frequency interval, normalized to the audio sample window.
+fn measure(re: &[f32], im: &[f32], rate: f32, edges: &[f32], lift: f32) -> Vec<f32> {
+    let count = edges.len() - 1;
+    (0..count)
+        .map(|band| {
+            let bin = |hz: f32| (hz * N as f32 / rate).floor() as usize;
+            let lo = bin(edges[band]).clamp(1, N / 2 - 1);
+            let hi = bin(edges[band + 1]).max(lo + 1).min(N / 2);
+            let peak = (lo..hi).map(|k| re[k].hypot(im[k])).fold(0.0, f32::max) / (N as f32 / 4.0);
+            // Music gets quieter towards the treble; lift it so that all bars dance.
+            let compensation = 1.0 + band as f32 * lift / (count - 1).max(1) as f32;
+            let db = 20.0 * (peak * compensation).max(1e-6).log10();
+            ((db + 52.0) / 46.0).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
+/// Loudness of ten actual frequency bands, 0–1, from the last `N` samples.
+#[cfg(test)]
+fn bands(ring: &[f32], at: usize, rate: f32) -> [f32; BANDS] {
+    let (re, im) = transform(ring, at);
+    measure(&re, &im, rate, &TEN_EDGES, 0.45).try_into().unwrap()
 }
 fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();

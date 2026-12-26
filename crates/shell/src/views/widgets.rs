@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, Island, ScreenVisualizerBands as ScreenBands, ScreenVisualizerSize as ScreenSize, Seat};
 use smooth_core::date::{span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -21,7 +21,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
-        What::Visualizer => (440.0, 360.0),
+        What::Visualizer => (440.0, 560.0),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -176,8 +176,21 @@ fn visualizer(ui: &mut Ui) {
     ui.out.wave = Some((visual.inset(12.0, 10.0), c.accent));
     a.cut_top(8.0);
     ui.text(tr("Colour palette"), a.cut_top(20.0), 12.0, 600, c.dim);
-    let palettes = [(Palette::Neon, tr("Neon")), (Palette::Ocean, tr("Ocean")), (Palette::Ember, tr("Ember"))];
-    for (r, (palette, label)) in a.cut_top(36.0).columns(3, 8.0).into_iter().zip(palettes) {
+    let palettes = [
+        (Palette::Neon, tr("Neon")),
+        (Palette::Ocean, tr("Ocean")),
+        (Palette::Ember, tr("Ember")),
+        (Palette::Aurora, tr("Aurora")),
+        (Palette::Sunset, tr("Sunset")),
+        (Palette::Candy, tr("Candy")),
+        (Palette::Prism, tr("Prism")),
+        (Palette::Forest, tr("Forest")),
+    ];
+    for (r, (palette, label)) in a.cut_top(36.0).columns(4, 8.0).into_iter().zip(palettes.iter().copied().take(4)) {
+        let chosen = st.cfg.visualizer.palette == palette;
+        ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.palette = palette)));
+    }
+    for (r, (palette, label)) in a.cut_top(36.0).columns(4, 8.0).into_iter().zip(palettes.into_iter().skip(4)) {
         let chosen = st.cfg.visualizer.palette == palette;
         ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.palette = palette)));
     }
@@ -187,6 +200,25 @@ fn visualizer(ui: &mut Ui) {
     for (r, (sensitivity, label)) in a.cut_top(36.0).columns(3, 8.0).into_iter().zip(sensitivities) {
         let chosen = st.cfg.visualizer.sensitivity == sensitivity;
         ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.sensitivity = sensitivity)));
+    }
+    a.cut_top(8.0);
+    let edge_row = a.cut_top(40.0);
+    let mut edge_label = edge_row;
+    ui.text(tr("Show on the right edge of the screen"), edge_label.cut_right(72.0), 13.0, 500, c.text);
+    ui.toggle(edge_row, 12.0, 12.0, st.cfg.visualizer.show_at_edge, tr("Show on the right edge of the screen"), Act::Set(Rc::new(|cfg| cfg.visualizer.show_at_edge ^= true)));
+    a.cut_top(4.0);
+    ui.text(tr("Edge visualisation size"), a.cut_top(20.0), 12.0, 600, c.dim);
+    let sizes = [(ScreenSize::Compact, tr("Compact")), (ScreenSize::Standard, tr("Standard")), (ScreenSize::Wide, tr("Wide"))];
+    for (r, (size, label)) in a.cut_top(36.0).columns(3, 8.0).into_iter().zip(sizes) {
+        let chosen = st.cfg.visualizer.edge_size == size;
+        ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.edge_size = size)));
+    }
+    a.cut_top(8.0);
+    ui.text(tr("Number of bands"), a.cut_top(20.0), 12.0, 600, c.dim);
+    let bands = [(ScreenBands::Ten, tr("10 bands")), (ScreenBands::FortyEight, tr("48 bands"))];
+    for (r, (count, label)) in a.cut_top(36.0).columns(2, 8.0).into_iter().zip(bands) {
+        let chosen = st.cfg.visualizer.edge_bands == count;
+        ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.edge_bands = count)));
     }
 }
 

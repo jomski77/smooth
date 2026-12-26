@@ -6,10 +6,12 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::{span, ui_color};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::color::Color;
+use smooth_core::config::{Edge, Island, ScreenVisualizerBands};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -21,6 +23,147 @@ use windows::core::*;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
+use windows_numerics::{Vector2, Vector3};
+
+/// A mirrored set of bars with no background brush.
+struct Spectrum {
+    visual: ShapeVisual,
+    values: CompositionPropertySet,
+    brushes: Vec<CompositionColorBrush>,
+    count: usize,
+}
+
+impl Spectrum {
+    fn new(gfx: &Gfx, width: f32, height: f32, count: usize, colors: &[Color]) -> Result<Spectrum> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        visual.SetSize(Vector2 { X: width, Y: height })?;
+        visual.SetOpacity(0.0)?;
+        let values = c.CreatePropertySet()?;
+        let baseline = c.CreateRoundedRectangleGeometry()?;
+        baseline.SetSize(Vector2 { X: width, Y: (height / 148.0).max(1.0) })?;
+        baseline.SetOffset(Vector2 { X: 0.0, Y: (height - height / 148.0) / 2.0 })?;
+        baseline.SetCornerRadius(Vector2 { X: height / 148.0, Y: height / 148.0 })?;
+        let baseline_shape = c.CreateSpriteShapeWithGeometry(&baseline)?;
+        baseline_shape.SetFillBrush(&c.CreateColorBrushWithColor(ui_color(Color::WHITE.alpha(0.55)))?)?;
+        visual.Shapes()?.Append(&baseline_shape)?;
+        let step = width / count as f32;
+        let bar_w = (step * if count == 10 { 0.62 } else { 0.46 }).round().max(2.0);
+        let mut brushes = Vec::with_capacity(count);
+        for i in 0..count {
+            let name = HSTRING::from(format!("level{i}"));
+            values.InsertScalar(&name, 0.0)?;
+            let geometry = c.CreateRoundedRectangleGeometry()?;
+            geometry.SetCornerRadius(Vector2 { X: bar_w / 2.0, Y: bar_w / 2.0 })?;
+            let x = (i as f32 * step + (step - bar_w) / 2.0).round();
+            let bar_height = format!("(2 + ({} - 2) * p.level{i})", height);
+            for (property, expression) in [(h!("Size"), format!("Vector2({bar_w}, {bar_height})")), (h!("Offset"), format!("Vector2({x}, ({} - {bar_height}) / 2)", height))] {
+                let animation = c.CreateExpressionAnimationWithExpression(&HSTRING::from(expression))?;
+                animation.SetReferenceParameter(h!("p"), &values)?;
+                geometry.StartAnimation(property, &animation)?;
+            }
+            let shape = c.CreateSpriteShapeWithGeometry(&geometry)?;
+            let band = i * (colors.len() - 1) / (count - 1).max(1);
+            let brush = c.CreateColorBrushWithColor(ui_color(colors[band]))?;
+            shape.SetFillBrush(&brush)?;
+            visual.Shapes()?.Append(&shape)?;
+            brushes.push(brush);
+        }
+        Ok(Spectrum { visual, values, brushes, count })
+    }
+
+    fn set(
+        &self,
+        ten: &[f32; smooth_platform::audio::BANDS],
+        dense: &[f32; smooth_platform::audio::SPECTRUM_BANDS],
+        ten_colors: &[Color; smooth_platform::audio::BANDS],
+        dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS],
+        gain: f32,
+        time: Duration,
+    ) -> Result<()> {
+        let c = self.values.Compositor()?;
+        let easing = c.CreateLinearEasingFunction()?;
+        for (i, brush) in self.brushes.iter().enumerate() {
+            let (level, color) = if self.count == smooth_platform::audio::BANDS { (ten[i], ten_colors[i]) } else { (dense[i], dense_colors[i]) };
+            brush.SetColor(ui_color(color))?;
+            let animation = c.CreateScalarKeyFrameAnimation()?;
+            animation.InsertKeyFrameWithEasingFunction(1.0, (level * gain).clamp(0.0, 1.0), &easing)?;
+            animation.SetDuration(span(time))?;
+            self.values.StartAnimation(&HSTRING::from(format!("level{i}")), &animation)?;
+        }
+        Ok(())
+    }
+}
+
+/// Two transparent spectrum styles, sharing one right-edge position and visibility setting.
+struct EdgeWave {
+    visual: ContainerVisual,
+    ten: Spectrum,
+    dense: Spectrum,
+    rect: Rect,
+    visible: bool,
+    bands: ScreenVisualizerBands,
+}
+
+impl EdgeWave {
+    fn new(gfx: &Gfx, scale: f32, ten_colors: &[Color; smooth_platform::audio::BANDS], dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS]) -> Result<EdgeWave> {
+        let c = &gfx.compositor;
+        let (width, height) = (480.0 * scale, 148.0 * scale);
+        let visual = c.CreateContainerVisual()?;
+        visual.SetSize(Vector2 { X: width, Y: height })?;
+        visual.SetOffset(Vector3 { X: 0.0, Y: 0.0, Z: 0.0 })?;
+        visual.SetOpacity(0.0)?;
+        let ten = Spectrum::new(gfx, width, height, smooth_platform::audio::BANDS, ten_colors)?;
+        let dense = Spectrum::new(gfx, width, height, smooth_platform::audio::SPECTRUM_BANDS, dense_colors)?;
+        dense.visual.SetOpacity(1.0)?;
+        visual.Children()?.InsertAtTop(&dense.visual)?;
+        visual.Children()?.InsertAtTop(&ten.visual)?;
+        Ok(EdgeWave { visual, ten, dense, rect: rect(0.0, 0.0, 0.0, 0.0), visible: false, bands: ScreenVisualizerBands::FortyEight })
+    }
+
+    fn place(&mut self, width: f32, height: f32, scale: f32, screen_width: f32, bar_line: f32) -> Result<()> {
+        let next = rect((screen_width - width - 12.0).max(0.0), (bar_line - height / 2.0).max(0.0), width, height);
+        if self.rect == next {
+            return Ok(());
+        }
+        let screen_scale = Vector3 { X: width / 480.0, Y: height / 148.0, Z: 1.0 };
+        self.visual.SetScale(screen_scale)?;
+        self.visual.SetOffset(Vector3 { X: next.x * scale, Y: next.y * scale, Z: 0.0 })?;
+        self.rect = next;
+        Ok(())
+    }
+
+    fn show(&mut self, on: bool, bands: ScreenVisualizerBands) -> Result<()> {
+        if self.visible != on {
+            self.visual.SetOpacity(if on { 1.0 } else { 0.0 })?;
+            self.visible = on;
+        }
+        if self.bands != bands {
+            self.ten.visual.SetOpacity(if bands == ScreenVisualizerBands::Ten { 1.0 } else { 0.0 })?;
+            self.dense.visual.SetOpacity(if bands == ScreenVisualizerBands::FortyEight { 1.0 } else { 0.0 })?;
+            self.bands = bands;
+        }
+        Ok(())
+    }
+
+    fn set(
+        &self,
+        ten: &[f32; smooth_platform::audio::BANDS],
+        dense: &[f32; smooth_platform::audio::SPECTRUM_BANDS],
+        ten_colors: &[Color; smooth_platform::audio::BANDS],
+        dense_colors: &[Color; smooth_platform::audio::SPECTRUM_BANDS],
+        gain: f32,
+        time: Duration,
+    ) -> Result<()> {
+        if !self.visible {
+            return Ok(());
+        }
+        match self.bands {
+            ScreenVisualizerBands::Ten => self.ten.set(ten, dense, ten_colors, dense_colors, gain, time),
+            ScreenVisualizerBands::FortyEight => self.dense.set(ten, dense, ten_colors, dense_colors, gain, time),
+        }
+    }
+}
 
 /// Something open on a screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +284,7 @@ pub struct Overlay {
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
+    edge_wave: EdgeWave,
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
@@ -191,13 +335,21 @@ impl Overlay {
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let ctx = Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale };
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        let ten_colors = std::array::from_fn(|i| st.cfg.visualizer.color(i as f32 / (smooth_platform::audio::BANDS - 1) as f32));
+        let dense_colors = std::array::from_fn(|i| st.cfg.visualizer.spectrum_color(0.0, i as f32 / (smooth_platform::audio::SPECTRUM_BANDS - 1) as f32));
+        let mut edge_wave = EdgeWave::new(gfx, scale, &ten_colors, &dense_colors)?;
+        let (edge_w, edge_h) = st.cfg.visualizer.edge_size.dimensions();
+        edge_wave.place(edge_w, edge_h, scale, ctx.w, layout::bar_line(st, ctx))?;
+        edge_wave.show(st.cfg.visualizer.show_at_edge, st.cfg.visualizer.edge_bands)?;
+        panels.Children()?.InsertAtBottom(&edge_wave.visual)?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx,
             m: m.clone(),
             scale,
             show,
@@ -207,6 +359,7 @@ impl Overlay {
             bars,
             panels,
             touch,
+            edge_wave,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -298,6 +451,18 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        let edge_on = st.cfg.visualizer.show_at_edge && !self.kept_off;
+        let (edge_w, edge_h) = st.cfg.visualizer.edge_size.dimensions();
+        self.edge_wave.place(edge_w, edge_h, self.scale, self.ctx.w, layout::bar_line(st, self.ctx))?;
+        self.edge_wave.show(edge_on, st.cfg.visualizer.edge_bands)?;
+        if self.side == Side::Gone {
+            if edge_on {
+                self.hide_at = None;
+                win::visible(self.show, true);
+            } else if self.hide_at.is_none() {
+                win::visible(self.show, false);
+            }
+        }
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -638,10 +803,19 @@ impl Overlay {
         let _ = self.lens.follow((x - left) * self.scale);
     }
 
-    pub fn levels(&self, v: &[f32; smooth_platform::audio::BANDS], colors: &[smooth_core::color::Color; smooth_platform::audio::BANDS], gain: f32, time: Duration) {
+    pub fn levels(
+        &self,
+        ten: &[f32; smooth_platform::audio::BANDS],
+        dense: &[f32; smooth_platform::audio::SPECTRUM_BANDS],
+        ten_colors: &[smooth_core::color::Color; smooth_platform::audio::BANDS],
+        dense_colors: &[smooth_core::color::Color; smooth_platform::audio::SPECTRUM_BANDS],
+        gain: f32,
+        time: Duration,
+    ) {
         for (_, s) in &self.bar {
-            s.page.levels(v, colors, gain, time);
+            s.page.levels(ten, ten_colors, gain, time);
         }
+        let _ = self.edge_wave.set(ten, dense, ten_colors, dense_colors, gain, time);
     }
     pub fn has_wave(&self) -> bool {
         self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
@@ -693,8 +867,8 @@ impl Overlay {
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
-            // Gone from the screen altogether, so the system can hand it to the video or the game.
-            self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+            // Keep only the transparent spectrum overlay alive when the taskbar leaves the edge.
+            self.hide_at = (!st.cfg.visualizer.show_at_edge || self.kept_off).then_some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
                 win::raise(self.input);
             }
@@ -712,6 +886,12 @@ impl Overlay {
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
         if std::mem::replace(&mut self.kept_off, on) != on {
+            let edge_on = st.cfg.visualizer.show_at_edge && !on;
+            let _ = self.edge_wave.show(edge_on, st.cfg.visualizer.edge_bands);
+            if self.side == Side::Gone {
+                self.hide_at = None;
+                win::visible(self.show, edge_on);
+            }
             self.mask(st);
         }
     }
@@ -850,7 +1030,7 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
-        if self.side != Side::Gone {
+        if self.side != Side::Gone || self.edge_wave.visible {
             win::raise(self.show);
             win::raise(self.input);
         } else if !self.kept_off {

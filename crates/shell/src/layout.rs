@@ -16,6 +16,17 @@ pub fn strip(st: &State) -> f32 {
     bar::PILL_H + padding + 4.0
 }
 
+/// The centre line shared by the islands, including when the pill is taller for a notification.
+pub fn bar_line(st: &State, ctx: Ctx) -> f32 {
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let padding = if bottom { st.cfg.bar.bottom_padding } else { st.cfg.bar.top_padding };
+    if bottom {
+        ctx.h - padding - bar::PILL_H / 2.0
+    } else {
+        padding + bar::PILL_H / 2.0
+    }
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
@@ -53,8 +64,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let padding = if bottom { st.cfg.bar.bottom_padding } else { st.cfg.bar.top_padding };
-    let line = if bottom { ctx.h - padding - bar::PILL_H / 2.0 } else { padding + bar::PILL_H / 2.0 };
+    let line = bar_line(st, *ctx);
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {

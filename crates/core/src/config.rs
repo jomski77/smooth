@@ -58,8 +58,21 @@ choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
-choice!(VisualizerPalette { Neon, Ocean, Ember });
+choice!(VisualizerPalette { Neon, Ocean, Ember, Aurora, Sunset, Candy, Prism, Forest });
 choice!(VisualizerSensitivity { Low, Normal, High });
+choice!(VisualizerDecay { Quick, Balanced, Smooth, Lingering });
+choice!(ScreenVisualizerSize { Compact, Standard, Wide });
+choice!(ScreenVisualizerBands { Ten, FortyEight });
+
+impl ScreenVisualizerSize {
+    pub fn dimensions(self) -> (f32, f32) {
+        match self {
+            Self::Compact => (250.0, 40.0),
+            Self::Standard => (360.0, 40.0),
+            Self::Wide => (480.0, 40.0),
+        }
+    }
+}
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -153,10 +166,22 @@ pub struct Config {
 pub struct Visualizer {
     pub palette: VisualizerPalette,
     pub sensitivity: VisualizerSensitivity,
+    pub decay: VisualizerDecay,
     pub show_in_pill: bool,
+    pub show_at_edge: bool,
+    pub edge_size: ScreenVisualizerSize,
+    pub edge_bands: ScreenVisualizerBands,
 }
 
 impl Visualizer {
+    pub fn decay_ms(&self) -> u16 {
+        match self.decay {
+            VisualizerDecay::Quick => 100,
+            VisualizerDecay::Balanced => 250,
+            VisualizerDecay::Smooth => 500,
+            VisualizerDecay::Lingering => 1000,
+        }
+    }
     pub fn gain(&self) -> f32 {
         match self.sensitivity {
             VisualizerSensitivity::Low => 0.75,
@@ -169,8 +194,32 @@ impl Visualizer {
             VisualizerPalette::Neon => (0x38bdf8, 0xf472b6),
             VisualizerPalette::Ocean => (0x2dd4bf, 0x3b82f6),
             VisualizerPalette::Ember => (0xfacc15, 0xef4444),
+            VisualizerPalette::Aurora => (0x34d399, 0xa78bfa),
+            VisualizerPalette::Sunset => (0xf97316, 0xec4899),
+            VisualizerPalette::Candy => (0xf472b6, 0xc084fc),
+            VisualizerPalette::Prism => (0xef4444, 0x38bdf8),
+            VisualizerPalette::Forest => (0x84cc16, 0x14b8a6),
         };
         rgb(low).mix(rgb(high), level.clamp(0.0, 1.0))
+    }
+
+    /// A frequency-position gradient whose brightness still follows the measured level.
+    pub fn spectrum_color(&self, level: f32, position: f32) -> Color {
+        let (low, middle, high) = match self.palette {
+            VisualizerPalette::Neon => (0xf59e0b, 0xec4899, 0x22d3ee),
+            VisualizerPalette::Ocean => (0x14b8a6, 0x6366f1, 0x38bdf8),
+            VisualizerPalette::Ember => (0xfacc15, 0xf97316, 0xef4444),
+            VisualizerPalette::Aurora => (0x22c55e, 0x2dd4bf, 0xa78bfa),
+            VisualizerPalette::Sunset => (0xfacc15, 0xf97316, 0xec4899),
+            VisualizerPalette::Candy => (0xf472b6, 0xa855f7, 0x22d3ee),
+            VisualizerPalette::Prism => (0xef4444, 0xfacc15, 0x3b82f6),
+            VisualizerPalette::Forest => (0x84cc16, 0x22c55e, 0x06b6d4),
+        };
+        let p = position.clamp(0.0, 1.0);
+        let base = if p <= 0.5 { rgb(low).mix(rgb(middle), p * 2.0) } else { rgb(middle).mix(rgb(high), (p - 0.5) * 2.0) };
+        let (h, s, l) = base.hsl();
+        let intensity = level.clamp(0.0, 1.0);
+        Color::from_hsl(h, s, l * (0.28 + intensity * 0.72)).alpha(0.18 + intensity * 0.82)
     }
 }
 
@@ -430,7 +479,15 @@ impl Default for Ai {
 }
 impl Default for Visualizer {
     fn default() -> Self {
-        Self { palette: VisualizerPalette::Neon, sensitivity: VisualizerSensitivity::Normal, show_in_pill: true }
+        Self {
+            palette: VisualizerPalette::Neon,
+            sensitivity: VisualizerSensitivity::Normal,
+            decay: VisualizerDecay::Balanced,
+            show_in_pill: true,
+            show_at_edge: false,
+            edge_size: ScreenVisualizerSize::Standard,
+            edge_bands: ScreenVisualizerBands::FortyEight,
+        }
     }
 }
 impl Ai {
@@ -481,7 +538,7 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Visualizer, 1), (Island::Apps, usize::MAX)] {
+        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }

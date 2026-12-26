@@ -22,6 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Visualizer => (g::SPEAKER, tr("Visualisation")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -284,6 +285,27 @@ fn rows(l: &mut List, p: Page) {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
+        }
+        Page::Visualizer => {
+            l.section(tr("Bar visualiser"));
+            let on = cfg.bar.order.contains(&Island::Visualizer);
+            l.switch(
+                tr("Show visualisation island"),
+                tr("Show or hide the main visualisation panel on the taskbar"),
+                on,
+                Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Visualizer) } else { c.bar.order.push(Island::Visualizer) })),
+            );
+            l.toggle(tr("Music visualisation in the pill"), "", cfg.visualizer.show_in_pill, |c| c.visualizer.show_in_pill ^= true);
+            l.section(tr("Right edge visualiser"));
+            l.toggle(tr("Show on the right edge of the screen"), tr("Draws over the desktop with a transparent background"), cfg.visualizer.show_at_edge, |c| c.visualizer.show_at_edge ^= true);
+            l.pick(tr("Size"), "", picks!(cfg.visualizer.edge_size, visualizer.edge_size; tr("Compact") => ScreenVisualizerSize::Compact, tr("Standard") => ScreenVisualizerSize::Standard, tr("Wide") => ScreenVisualizerSize::Wide));
+            l.pick(tr("Frequency bands"), "", picks!(cfg.visualizer.edge_bands, visualizer.edge_bands; "10" => ScreenVisualizerBands::Ten, "48" => ScreenVisualizerBands::FortyEight));
+            l.section(tr("Sound response"));
+            l.pick(tr("Sensitivity"), "", picks!(cfg.visualizer.sensitivity, visualizer.sensitivity; tr("Low") => VisualizerSensitivity::Low, tr("Normal") => VisualizerSensitivity::Normal, tr("High") => VisualizerSensitivity::High));
+            l.pick(tr("Decay time"), tr("How long the bars take to fall after a sound"), picks!(cfg.visualizer.decay, visualizer.decay; "100 ms" => VisualizerDecay::Quick, "250 ms" => VisualizerDecay::Balanced, "500 ms" => VisualizerDecay::Smooth, "1 s" => VisualizerDecay::Lingering));
+            l.section(tr("Colour modes"));
+            l.pick("", "", picks!(cfg.visualizer.palette, visualizer.palette; tr("Neon") => VisualizerPalette::Neon, tr("Ocean") => VisualizerPalette::Ocean, tr("Ember") => VisualizerPalette::Ember, tr("Aurora") => VisualizerPalette::Aurora));
+            l.pick("", "", picks!(cfg.visualizer.palette, visualizer.palette; tr("Sunset") => VisualizerPalette::Sunset, tr("Candy") => VisualizerPalette::Candy, tr("Prism") => VisualizerPalette::Prism, tr("Forest") => VisualizerPalette::Forest));
         }
         Page::Home => {
             l.section(tr("What the pill opens"));
