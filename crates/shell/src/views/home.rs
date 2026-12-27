@@ -29,19 +29,12 @@ fn weeks(st: &State) -> usize {
     let start = first.week_start(st.cfg.general.week_starts_monday);
     ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
 }
-fn agenda_height(st: &State) -> f32 {
-    let n = st.agenda(st.day).len();
-    if n == 0 {
-        40.0
-    } else {
-        n.min(4) as f32 * 40.0
-    }
-}
-
+/// Height does not follow what is playing or planned: room for a song and four events is always there, and
+/// what is not used stays empty above the field for a new event.
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
+    if h.media {
         y += 116.0 + 10.0;
     }
     if h.timer {
@@ -51,7 +44,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
     if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + 4.0 * 40.0 + 8.0 + 40.0 + PAD - 4.0;
     }
     (W, y.min(ctx.h - 24.0))
 }
@@ -78,8 +71,12 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+    if h.media {
+        // Without a song the room stays, so the panel does not change size.
+        let room = a.cut_top(116.0);
+        if st.track.is_some() {
+            media(ui, room);
+        }
         a.cut_top(10.0);
     }
     if h.timer {
@@ -374,6 +371,9 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
+    // The field stays at the bottom, whatever the list above it takes.
+    let add = a.cut_bottom(40.0);
+    a.cut_bottom(8.0);
     a.cut_top(8.0);
     let list = st.agenda(st.day);
     if list.is_empty() {
@@ -400,7 +400,6 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
         }
     }
-    a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
-    ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+    ui.field(add, Field::Agenda, hint, Some(g::ADD), 13.0);
 }
