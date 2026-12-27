@@ -390,6 +390,8 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Ask Google for the quota, signed in as the Gemini CLI is. Off until switched on: it sends that token out.
+    pub gemini: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -493,7 +495,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, codex: true, gemini: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Default for Visualizer {

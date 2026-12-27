@@ -468,6 +468,11 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            let gemini = match (cfg.ai.gemini, st.found.gemini) {
+                (true, false) => tr("Signed out: run gemini once to sign in again"),
+                _ => tr("Asks Google, using the sign-in of the Gemini CLI"),
+            };
+            l.toggle("Gemini", gemini, cfg.ai.gemini, |c| c.ai.gemini ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

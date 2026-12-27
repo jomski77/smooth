@@ -365,6 +365,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
+    /// The Gemini CLI is signed in, and for long enough to ask Google.
+    pub gemini: bool,
 }
 
 /// Where T3 Code keeps the state of its providers, one file for each.
@@ -395,7 +397,12 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![], gemini: false };
+        if cfg.gemini {
+            let (signed_in, plan) = gemini();
+            found.gemini = signed_in;
+            all.extend(plan);
+        }
         if cfg.t3 {
             all.extend(t3);
         }
@@ -413,7 +420,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "gemini" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -429,6 +437,25 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+/// Whether the Gemini CLI is signed in, and the quota Google reports for it, asked for at most every five minutes.
+/// The token goes to Google's own address and nowhere else.
+fn gemini() -> (bool, Option<Plan>) {
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    let now = os::util::now();
+    let file = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(r".gemini\oauth_creds.json"));
+    let Some(token) = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| usage::gemini_token(&t, now)) else { return (false, None) };
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((_, plan)) = kept.as_ref().filter(|k| k.0.elapsed().as_secs() < 290) {
+        return (true, plan.clone());
+    }
+    let ask = |what: &str, body: &str| os::web::post_json(&format!("https://cloudcode-pa.googleapis.com/v1internal:{what}"), &token, body).ok();
+    let plan = ask("loadCodeAssist", r#"{"metadata":{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}}"#)
+        .and_then(|t| usage::gemini_project(&t))
+        .and_then(|p| ask("retrieveUserQuota", &serde_json::json!({ "project": p }).to_string()))
+        .and_then(|t| usage::gemini(&t, now));
+    *kept = Some((Instant::now(), plan.clone()));
+    (true, plan)
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

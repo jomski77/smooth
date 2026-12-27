@@ -174,6 +174,37 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+/// The token in the sign-in file of the Gemini CLI, unless it has run out (that CLI renews it, we do not).
+pub fn gemini_token(json: &str, now: i64) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let token = v.get("access_token")?.as_str().filter(|t| !t.is_empty())?;
+    (moment(v.get("expiry_date")?)? > now + 60).then(|| token.into())
+}
+/// The project Google keeps a Gemini CLI user's quota under.
+pub fn gemini_project(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v.get("cloudaicompanionProject")?.as_str().filter(|p| !p.is_empty()).map(Into::into)
+}
+/// What Google answers about that quota: a share left for every model.
+pub fn gemini(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let windows: Vec<_> = v
+        .get("buckets")?
+        .as_array()?
+        .iter()
+        .filter_map(|b| {
+            Some(Window {
+                label: b.get("modelId").and_then(Value::as_str).unwrap_or_default().into(),
+                used: ((1.0 - num(b, &["remainingFraction"])?) * 100.0).clamp(0.0, 100.0) as f32,
+                resets_at: b.get("resetTime").and_then(moment).unwrap_or(0),
+                // shortcut: Google does not say how long a period is; the free quotas are daily, so all are taken for that.
+                length: DAY,
+            })
+        })
+        .collect();
+    (!windows.is_empty()).then(|| Plan { id: "gemini".into(), name: "Gemini".into(), maker: "Gemini".into(), windows, seen, spare: 0 })
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -266,6 +297,20 @@ mod tests {
     fn reads_the_last_codex_line() {
         let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits";
         assert_eq!(codex(f, 100).unwrap().windows, [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]);
+    }
+    #[test]
+    fn reads_gemini() {
+        let now = 1_800_000_000;
+        assert_eq!(gemini_token(r#"{"access_token":"a","expiry_date":1800000900000}"#, now).as_deref(), Some("a"));
+        for bad in [r#"{"access_token":"a","expiry_date":1800000030000}"#, r#"{"access_token":"","expiry_date":1800000900000}"#, r#"{"expiry_date":1800000900000}"#, "{", ""] {
+            assert_eq!(gemini_token(bad, now), None, "{bad}");
+        }
+        assert_eq!(gemini_project(r#"{"cloudaicompanionProject":"p-1","currentTier":{}}"#).as_deref(), Some("p-1"));
+        assert_eq!(gemini_project(r#"{"cloudaicompanionProject":null}"#), None);
+        let p = gemini(r#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.75,"resetTime":"1970-01-02T00:00:00Z"},{"modelId":"x"}]}"#, 7).unwrap();
+        assert_eq!(p.windows, [Window { label: "gemini-2.5-pro".into(), used: 25.0, resets_at: DAY, length: DAY }]);
+        assert_eq!((p.id.as_str(), p.seen), ("gemini", 7));
+        assert_eq!((gemini("{}", 0), gemini(r#"{"buckets":[]}"#, 0), gemini("x", 0)), (None, None, None));
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},

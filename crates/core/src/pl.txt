@@ -503,3 +503,5 @@ Screenshots = Zrzuty ekranu
 They wait in the pill for a moment, to be dragged where you need them = Czekają chwilę w pigułce, by przeciągnąć je, gdzie trzeba
 Utilisation = Wykorzystanie
 Dedicated memory = Dedykowana pamięć
+Signed out: run gemini once to sign in again = Wylogowano: uruchom raz gemini, aby zalogować się ponownie
+Asks Google, using the sign-in of the Gemini CLI = Pyta Google, używając logowania z Gemini CLI
