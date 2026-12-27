@@ -87,6 +87,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => format!("{}, {} / {}", percent(s.gpu.usage), bytes(s.gpu.mem_used), bytes(s.gpu.mem_total)),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
@@ -129,6 +130,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => Some(("GPU".into(), Act::Toggle(What::Widget(i)))),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Visualizer => Some((tr("Sound visualisation").into(), Act::Toggle(What::Visualizer))),
@@ -350,6 +352,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(8.0);
             f.add(52.0, |ui, r| {
                 let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+                while h.len() < 30 {
+                    h.insert(0, 0.0);
+                }
+                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+            });
+        }
+        Island::Gpu => {
+            let v = st.stats.gpu.usage;
+            f.text("GPU", 11.5, 600, c.dim);
+            f.gap(7.0);
+            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.gap(8.0);
+            f.add(52.0, |ui, r| {
+                let mut h: Vec<f32> = st.gpu.iter().copied().collect();
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }

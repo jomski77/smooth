@@ -126,7 +126,7 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
-    pub stats: Sender<Option<bool>>,
+    pub stats: Sender<(Option<bool>, bool)>,
     pub clips: Sender<()>,
     pub loader: Loader,
 }
@@ -467,13 +467,14 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
+        let gpu_wanted = widget == Some(Island::Gpu) || bar && self.st.cfg.bar.order.contains(&Island::Gpu);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
-                if self.st.cpu.len() < 2 {
+                if self.st.cpu.len() < 2 || (gpu_wanted && self.st.gpu.len() < 2) {
                     250
                 } else if widget.is_some() {
                     1000
@@ -565,7 +566,9 @@ impl App {
                     Some(What::Widget(Island::Cpu)) => Some(false),
                     _ => None,
                 };
-                let _ = self.to.stats.send(top);
+                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+                let gpu = self.panel() == Some(&What::Widget(Island::Gpu)) || bar && self.st.cfg.bar.order.contains(&Island::Gpu);
+                let _ = self.to.stats.send((top, gpu));
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -944,9 +947,13 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
+                st.gpu.push_back(s.gpu.usage);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
+                }
+                while st.gpu.len() > 60 {
+                    st.gpu.pop_front();
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();

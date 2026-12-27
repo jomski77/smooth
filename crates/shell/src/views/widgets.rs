@@ -30,6 +30,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Gpu => (360.0, PAD * 2.0 + 30.0 + 92.0 + 144.0 + 82.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -49,7 +50,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
-    let w = ui.p.measure(right, 12.5, 400) + 4.0;
+    let w = (ui.p.measure(right, 12.5, 400) + 4.0).min((h.w - 60.0).max(0.0));
     ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
     ui.text(s, h, 15.0, 600, ui.c.text);
 }
@@ -92,6 +93,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
         }
+        Island::Gpu => gpu(ui, a),
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
             let r = a.cut_top(138.0);
@@ -219,6 +221,62 @@ fn visualizer(ui: &mut Ui) {
     for (r, (count, label)) in a.cut_top(36.0).columns(2, 8.0).into_iter().zip(bands) {
         let chosen = st.cfg.visualizer.edge_bands == count;
         ui.button(r, None, label, if chosen { Kind::Primary } else { Kind::Normal }, Act::Set(Rc::new(move |cfg| cfg.visualizer.edge_bands = count)));
+    }
+}
+
+fn gpu(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let g = &st.stats.gpu;
+    title(ui, &mut a, "GPU", &g.name);
+
+    let mut r = a.cut_top(80.0);
+    a.cut_top(12.0);
+    ui.card(r);
+    r = r.inset(14.0, 12.0);
+    let left = r.cut_left(86.0);
+    ui.text(&percent(g.usage), rect(left.x, left.y, left.w, 34.0), 26.0, 600, c.text);
+    ui.text(tr("Utilisation"), rect(left.x, left.y + 34.0, left.w, 18.0), 11.5, 400, c.dim);
+    let mut h: Vec<f32> = st.gpu.iter().copied().collect();
+    while h.len() < 60 {
+        h.insert(0, 0.0);
+    }
+    ui.p.chart(r, &h, 2.0, load_color(&c, g.usage), true);
+
+    let engines = a.cut_top(132.0);
+    a.cut_top(12.0);
+    ui.card(engines);
+    let mut q = engines.inset(14.0, 12.0);
+    for (label, v) in [("3D", g.engine_3d), ("Compute 0", g.compute_0), ("Compute 1", g.compute_1)] {
+        let mut row = q.cut_top(36.0);
+        let mut head = row.cut_top(20.0);
+        ui.right(&percent(v), head.cut_right(60.0), 12.5, 600, c.text);
+        ui.text(label, head, 13.0, 500, c.text);
+        let bar = rect(row.x, row.y + 4.0, row.w, 6.0);
+        ui.p.fill(bar, 3.0, c.track);
+        if v > 0.0 {
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * v.clamp(0.0, 1.0)).max(6.0), bar.h), 3.0, load_color(&c, v));
+        }
+    }
+
+    let mem = a.cut_top(82.0);
+    ui.card(mem);
+    let mut q = mem.inset(14.0, 12.0);
+    let ratio = if g.mem_total > 0 { (g.mem_used as f32 / g.mem_total as f32).clamp(0.0, 1.0) } else { 0.0 };
+    let mut head = q.cut_top(20.0);
+    ui.right(&percent(ratio), head.cut_right(60.0), 12.5, 600, c.text);
+    ui.text(tr("Dedicated memory"), head, 13.0, 600, c.text);
+    let used_text = if g.mem_total > 0 {
+        format!("{} / {}", bytes(g.mem_used), bytes(g.mem_total))
+    } else if g.mem_used > 0 {
+        bytes(g.mem_used)
+    } else {
+        "–".into()
+    };
+    ui.text(&used_text, q.cut_top(20.0), 12.0, 400, c.dim);
+    let bar = rect(q.x, q.bottom() - 7.0, q.w, 7.0);
+    ui.p.fill(bar, 3.5, c.track);
+    if ratio > 0.0 {
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * ratio).max(7.0), bar.h), 3.5, load_color(&c, ratio));
     }
 }
 
